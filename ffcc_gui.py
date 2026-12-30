@@ -1190,7 +1190,8 @@ QUALITY OF LIFE
     Cycle select (on by default)  - on the world map, after you choose "Enter"
        at a dungeon (the element menu still comes first), pick which cycle to
        play: any cycle the dungeon has reached. Only asks once Cycle 1 is
-       cleared. "Never mind" (or B) goes back. The dungeon's real cycle is put
+       cleared. "Never mind" (or B) goes back. Mount Kilanda, reached by
+       boat, has no menu and is played on its own cycle. The dungeon's real cycle is put
        back when you leave, so replaying an old cycle costs nothing.
     Skip Miasma Stream gates (off by default)  - entering a Miasma Stream
        takes the caravan straight to the stop on the other side, whatever

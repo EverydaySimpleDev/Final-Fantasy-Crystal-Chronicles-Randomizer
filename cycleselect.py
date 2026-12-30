@@ -17,6 +17,12 @@ world.cft, with `file` the string index of the dungeon's first area
         Never mind: eventWork[232] = 0, return without entering
         otherwise:  cycle = the line picked
 
+Mount Kilanda gets no menu. The caravan reaches it by boat, and the boat
+scenes in mainBasha call MJ_SWING while the ship ride still has the controls:
+a menu there shows but never responds to a controller, and there is no stop to
+go back to. Kilanda is entered on the highest cycle the menu would offer (its
+own cycle, or with Cycle Locks the highest one unlocked).
+
 Only cycles the dungeon has already reached are offered. With Cycle Locks
 (the AP option) the cycles offered are the ones unlocked instead: the AP
 client keeps eventWork[128 + dungeon] at the number of unlock items received
@@ -57,6 +63,8 @@ UNLOCK_BASE = 128       # with Cycle Locks: eventWork[128 + dungeon] = cycles un
 
 # dungeons with more than one cycle (Mount Vellenge has one)
 DUNGEONS = [script for script, _ in lootcft.DUNGEONS if script != "meteo"]
+# entered from the boat scenes, where a menu can't take input (see above)
+NO_MENU = {"lava"}
 
 # The menus, appended to world.cfd. FF A0 is a line break and FF A1 ends the
 # message. The choice list (FF A7 and the two bytes after it) is laid out the
@@ -131,9 +139,9 @@ def _set_event(a, index, value):
     a.op(_SELV, _event(index)).op(_PUSHI, value).op(_SETSYS).op(_POP)
 
 
-def _menu(a, s, message, last):
+def _menu(a, s, message, last, back):
     """Show `message`, store the line picked in eventWork[CHOICE], go to
-    "back" if it is past `last` or negative (the menu gives -1 for its last
+    `back` if it is past `last` or negative (the menu gives -1 for its last
     line, "Never mind", and for B)."""
     # message box slot, position and size: the same as the world map's
     # element menu (MJ_SWING_ATTRIB_1/_2)
@@ -147,8 +155,8 @@ def _menu(a, s, message, last):
     a.op(_SELV, _event(CHOICE)).op(_PUSHI, 4).op(_PUSHI, 0)
     a.op(_CALL, (0xFFFF << 16) | s.names.index("getCubeMesValue"))
     a.op(_SETSYS).op(_POP)
-    a.op(_GET, _event(CHOICE)).op(_PUSHI, last).op(_GT).op(_JNZ, "back")
-    a.op(_GET, _event(CHOICE)).op(_PUSHI, 0).op(_LT).op(_JNZ, "back")
+    a.op(_GET, _event(CHOICE)).op(_PUSHI, last).op(_GT).op(_JNZ, back)
+    a.op(_GET, _event(CHOICE)).op(_PUSHI, 0).op(_LT).op(_JNZ, back)
 
 
 def _push_limit(a, locked):
@@ -157,43 +165,57 @@ def _push_limit(a, locked):
     a.op(_GET, _event(STASH_DUNGEON)).op(_GET, _UNLOCK_OF_STASH if locked else _CYCLE_OF_STASH)
 
 
-def prompt_code(s, msg2, msg3, locked=False):
-    """The code added at the start of MJ_SWING. With `locked` the cycles
-    offered are the ones unlocked (eventWork[UNLOCK_BASE + dungeon], written
-    by the AP client), and with none unlocked the dungeon is played on
-    Cycle 1 without asking."""
+def _ask(a, s, msg2, msg3, locked, p, back):
+    """The menu for the dungeon in eventWork[STASH_DUNGEON], its labels
+    prefixed with `p`. Cancelling goes to `back`."""
+    a.label(p + "found")
+    a.op(_SELV, _event(STASH_CYCLE)).op(_GET, _event(STASH_DUNGEON)).op(_GET, _CYCLE_OF_STASH)
+    a.op(_SETSYS).op(_POP)
+    _push_limit(a, locked)
+    a.op(_PUSHI, 1).op(_GE).op(_JNZ, p + "ask")
+    if locked:
+        _set_event(a, CHOICE, 0)
+        a.op(_JMP, p + "chosen")
+    else:
+        a.op(_JMP, "clear")
+    a.label(p + "ask")
+    _call(a, s, "closeCubeMes", 5)
+    _push_limit(a, locked)
+    a.op(_PUSHI, 2).op(_GE).op(_JZ, p + "two")
+    _menu(a, s, msg3, 2, back)
+    a.op(_JMP, p + "chosen")
+    a.label(p + "two")
+    _menu(a, s, msg2, 1, back)
+    a.label(p + "chosen")
+    a.op(_GET, _event(STASH_DUNGEON)).op(_SELV, _CYCLE_OF_STASH).op(_GET, _event(CHOICE))
+    a.op(_SETSYS).op(_POP)
+    a.op(_JMP, "end")
+
+
+def prompt_code(s, msgs, locked=False):
+    """The code added at the start of MJ_SWING. `msgs` are the world.cfd
+    numbers of MESSAGES. With `locked` the cycles offered are the ones
+    unlocked (eventWork[UNLOCK_BASE + dungeon], written by the AP client),
+    and with none unlocked the dungeon is played on Cycle 1 without asking."""
     a = _Asm()
     for n, script in enumerate(DUNGEONS):
         name = f"{script}_0".encode()
         for idx in (i for i, x in enumerate(s.strs) if x == name):
             a.op(_GET, _ARG0).op(_PUSHI, idx).op(_EQ).op(_JNZ, f"d{n}")
     a.op(_JMP, "end")
-    for n in range(len(DUNGEONS)):
+    for n, script in enumerate(DUNGEONS):
         a.label(f"d{n}")
         _set_event(a, STASH_DUNGEON, n + 1)
-        a.op(_JMP, "found")
-    a.label("found")
+        a.op(_JMP, "highest" if script in NO_MENU else "found")
+    _ask(a, s, msgs[0], msgs[1], locked, "", "back")
+    # no menu: the highest cycle the menu would offer
+    a.label("highest")
     a.op(_SELV, _event(STASH_CYCLE)).op(_GET, _event(STASH_DUNGEON)).op(_GET, _CYCLE_OF_STASH)
     a.op(_SETSYS).op(_POP)
+    a.op(_SELV, _event(CHOICE))
     _push_limit(a, locked)
-    a.op(_PUSHI, 1).op(_GE).op(_JNZ, "ask")
-    if locked:
-        _set_event(a, CHOICE, 0)
-        a.op(_JMP, "chosen")
-    else:
-        a.op(_JMP, "clear")
-    a.label("ask")
-    _call(a, s, "closeCubeMes", 5)
-    _push_limit(a, locked)
-    a.op(_PUSHI, 2).op(_GE).op(_JZ, "two")
-    _menu(a, s, msg3, 2)
-    a.op(_JMP, "chosen")
-    a.label("two")
-    _menu(a, s, msg2, 1)
-    a.label("chosen")
-    a.op(_GET, _event(STASH_DUNGEON)).op(_SELV, _CYCLE_OF_STASH).op(_GET, _event(CHOICE))
     a.op(_SETSYS).op(_POP)
-    a.op(_JMP, "end")
+    a.op(_JMP, "chosen")
     a.label("back")
     _set_event(a, STASH_DUNGEON, 0)
     a.op(_PUSH0).op(_RET)
@@ -225,7 +247,7 @@ def apply(iso, locked=False):
         return False
     if len(messages) + len(MESSAGES) > 1122:
         raise ValueError("world.cfd would have too many messages")
-    msg2, msg3 = len(messages), len(messages) + 1
+    msgs = list(range(len(messages), len(messages) + len(MESSAGES)))
     messages += MESSAGES
 
     tmp_cft = os.path.join(tempfile.gettempdir(), "cycleselect_world.cft")
@@ -235,7 +257,7 @@ def apply(iso, locked=False):
     if not any(op == _CALL and arg & 0xFFFFFFFF == call for _, op, arg in cft.disasm(s.code("MJ_SWING"))):
         raise ValueError("MJ_SWING doesn't call func_MJ_SWING as expected")
     log = []
-    cftpatch.insert_code(s, "MJ_SWING", 0, prompt_code(s, msg2, msg3, locked), log)
+    cftpatch.insert_code(s, "MJ_SWING", 0, prompt_code(s, msgs, locked), log)
     cftpatch.insert_code(s, "director", 0, restore_code(), log)
     gciso.put_file(iso, "dvd/cft/world.cft", s.to_bytes())
     gciso.put_file(iso, "dvd/cft/world.cfd", randomizer._cfd_build(chunks, messages))

@@ -770,6 +770,35 @@ def patch_mog_never_tired(iso, apply=True):
     return True
 
 
+# The Moogle Nests (mog_0.cft) only put your own Mog in the house, by the rug,
+# once his introduction has played: `if (playMode && eventWork[23] > 0)` in
+# the director. eventWork[23] is set by the Mog tutorial, which a Year 1 road
+# event starts. Stage Keys turn road events off, so without this Mog never
+# appears in a nest and can't be groomed. `> 0` becomes `>= 0`, always true.
+NEST_MOG_DISC = "dvd/cft/mog_0.cft"
+NEST_MOG_ORIG = bytes.fromhex("0300000017" "00fffe390a" "0300000000" "30")   # eventWork[23] > 0
+NEST_MOG_PATCHED = NEST_MOG_ORIG[:-1] + b"\x31"                               # eventWork[23] >= 0
+
+
+def patch_nest_mog(iso, apply=True):
+    """Your Mog is always in the Moogle Nests in single player, whether or not
+    his Year 1 introduction played (see NEST_MOG_ORIG). Returns True once the
+    patch is present. Raises if the check isn't found exactly once."""
+    with open(iso, "r+b" if apply else "rb") as f:
+        _, files = gciso.parse_fst(f)
+        _, off, size = gciso.find_file(files, NEST_MOG_DISC)[0]
+        f.seek(off)
+        data = f.read(size)
+        if data.count(NEST_MOG_PATCHED) == 1 and NEST_MOG_ORIG not in data:
+            return True
+        if data.count(NEST_MOG_ORIG) != 1:
+            raise ValueError("Mog's check in mog_0.cft not found (wrong game version?)")
+        if apply:
+            f.seek(off + data.index(NEST_MOG_ORIG) + len(NEST_MOG_ORIG) - 1)
+            f.write(b"\x31")
+    return True
+
+
 # Starting-location patch: a new game's opening camera focus (farewell_0.cft) and the caravan's actual
 # initial spawn point (ffcc_5.cft) each read a dynamic/persisted value that
 # currently always resolves to Tipa. Replacing that 5-byte read with a
@@ -3812,6 +3841,8 @@ def cmd_patch(iso, json_path, max_artifacts=4):
             placements = place_stage_keys(iso, chain, random.Random(), holy_dungeons=holy,
                                           avoid_offsets=customised)
             patch_stage_key_locks(iso, apply=True, sites=stage_lock_sites_for(zone_plan))
+            # the locks turn road events off, Mog's introduction among them
+            patch_nest_mog(iso)
             print("Stage-key artifacts: created all 14, placed via a randomized "
                   f"solvable chain starting at {STAGE_KEY_ALWAYS_OPEN!r}: {chain}")
             print("  All 13 gated dungeons now check for their key on entry.")
@@ -4181,6 +4212,10 @@ def cmd_hybrid_patch(iso, ref_iso, ffcc_file):
         create_stage_key_items(iso)
         patch_stage_key_locks(iso, apply=True, sites=stage_lock_sites_for(zone_plan))
         print("Stage keys: 13 dungeons now need their key (keys come from the multiworld).")
+    # Mog's introduction is a road event, which Stage Keys turn off, and the
+    # grooming checks and goal need him in the nests in every seed
+    patch_nest_mog(iso)
+    print("Moogle Nests: Mog is always in the house (single player)")
     if settings.get("extra_spell_rings"):
         import customitem
         customitem.create_spell_rings(iso)      # after the stage keys (shared description bytes)
